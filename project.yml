@@ -120,10 +120,10 @@ targets:
         OURA_CLIENT_ID: $(OURA_CLIENT_ID)
         OURA_CLIENT_SECRET: $(OURA_CLIENT_SECRET)
         OURA_REDIRECT_URI: $(OURA_REDIRECT_URI)
-        # Registers the noop:// URL scheme so ASWebAuthenticationSession's OAuth redirect
-        # (noop://oura/callback) reaches OuraOAuthProvider instead of bouncing off the OS.
+        GOOGLE_HEALTH_CLIENT_ID: $(GOOGLE_HEALTH_CLIENT_ID)
+        # Registers noop://, meridian://, and the optional reversed Google OAuth client ID scheme.
         CFBundleURLTypes:
-          - CFBundleURLSchemes: [noop]
+          - CFBundleURLSchemes: [noop, meridian, "$(GOOGLE_HEALTH_URL_SCHEME)"]
     entitlements:
       path: Strand/Resources/Strand.entitlements
       properties:
@@ -231,6 +231,12 @@ targets:
         excludes:
           - "Resources/Info.plist"
           - "Resources/NOOP.entitlements"
+          - "Resources/Mind"
+      # Bundled as a folder reference so Mind/library.txt and Mind/voice/{iris,cole,rowan}/{session}/*.m4a
+      # preserve their nested directory hierarchy without filename collisions across sessions.
+      - path: StrandiOS/Resources/Mind
+        type: folder
+        buildPhase: resources
       - path: StrandiOSShared
     # Same tracked wrapper as the macOS target (Strand/Oura/ is shared, not per-platform).
     configFiles:
@@ -239,8 +245,8 @@ targets:
     info:
       path: StrandiOS/Resources/Info.plist
       properties:
-        CFBundleName: NOOP
-        CFBundleDisplayName: NOOP
+        CFBundleName: Meridian
+        CFBundleDisplayName: Meridian
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # Surfaces APP_GROUP_ID to runtime (WidgetSnapshot.suiteName) so the App Group id isn't
@@ -268,6 +274,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
           - bluetooth-central
+          - audio
           # #524: keep recording an outdoor workout's GPS route while the app is backgrounded (screen off),
           # matching Android's foreground-service capture. Required by GpsWorkoutRecorder's
           # allowsBackgroundLocationUpdates; without this mode iOS crashes when background updates start.
@@ -326,10 +333,10 @@ targets:
         OURA_CLIENT_ID: $(OURA_CLIENT_ID)
         OURA_CLIENT_SECRET: $(OURA_CLIENT_SECRET)
         OURA_REDIRECT_URI: $(OURA_REDIRECT_URI)
-        # Registers the noop:// URL scheme so ASWebAuthenticationSession's OAuth redirect
-        # (noop://oura/callback) reaches OuraOAuthProvider instead of bouncing off the OS.
+        GOOGLE_HEALTH_CLIENT_ID: $(GOOGLE_HEALTH_CLIENT_ID)
+        # Registers noop://, meridian://, and the optional reversed Google OAuth client ID scheme.
         CFBundleURLTypes:
-          - CFBundleURLSchemes: [noop]
+          - CFBundleURLSchemes: [noop, meridian, "$(GOOGLE_HEALTH_URL_SCHEME)"]
     entitlements:
       path: StrandiOS/Resources/NOOP.entitlements
       properties:
@@ -346,7 +353,7 @@ targets:
         # because iOS has no App Store app to install beside (NoopApp is closed), so the overlay served
         # no purpose and only broke sideloading. The product name was missed by that same change. macOS
         # keeps both halves deliberately (#39) and is unaffected.
-        PRODUCT_NAME: NOOP
+        PRODUCT_NAME: Meridian
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Ship every *.appiconset (not just the primary AppIcon) so the alternate "AppIcon-Navy"
         # set is compiled into the bundle and is available to UIApplication.setAlternateIconName.
@@ -385,7 +392,7 @@ targets:
     info:
       path: StrandiOSWidgets/Info.plist
       properties:
-        CFBundleDisplayName: NOOP
+        CFBundleDisplayName: Meridian
         # Version keys MUST live here in the generated-Info.plist properties — NOT hand-edited into the
         # file — because xcodegen regenerates StrandiOSWidgets/Info.plist on every `xcodegen generate`
         # (which every release runs for the version bump) and would otherwise rewrite them to its
@@ -534,6 +541,12 @@ schemes:
       targets:
         - StrandTests
   NOOPiOS:
+    build:
+      targets:
+        NOOPiOS: all
+    run:
+      config: Debug
+  MeridianiOS:
     build:
       targets:
         NOOPiOS: all

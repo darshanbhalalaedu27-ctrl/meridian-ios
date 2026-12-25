@@ -835,6 +835,7 @@ private struct ProfileStep: View {
 private struct ImportStep: View {
     @EnvironmentObject private var model: AppModel
     @State private var showingImporter = false
+    @State private var showGoogleHealth = false
     @State private var importTarget: ImportTarget = .whoop
 
     var body: some View {
@@ -854,11 +855,18 @@ private struct ImportStep: View {
                     icon: "clock.arrow.circlepath",
                     tint: StrandPalette.accent,
                     title: String(localized: "History fills the dashboard immediately"),
-                    message: String(localized: "A WHOOP export backfills recovery, strain, sleep and workouts. Apple Health can add HR, HRV, sleep, SpO₂, steps, workouts and weight.")
+                    message: String(localized: "Connect Google Health for your Fitbit Air, or import a WHOOP or Apple Health export for sleep, HRV, heart rate, steps and workouts.")
                 )
 
                 StrandCard {
                     VStack(spacing: 10) {
+                        ImportActionButton(
+                            title: String(localized: "Connect Google Health (Fitbit Air)"),
+                            systemImage: "waveform.path.ecg",
+                            disabled: model.hasActiveImport
+                        ) {
+                            showGoogleHealth = true
+                        }
                         ImportActionButton(
                             title: model.isImporting(.whoop) ? String(localized: "Importing…") : String(localized: "Import WHOOP export"),
                             systemImage: "tray.and.arrow.down",
@@ -900,6 +908,16 @@ private struct ImportStep: View {
             allowsMultipleSelection: false
         ) { result in
             handleImportResult(result, for: importTarget)
+        }
+        .sheet(isPresented: $showGoogleHealth) {
+            NavigationStack {
+                GoogleHealthView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showGoogleHealth = false }
+                        }
+                    }
+            }
         }
     }
 

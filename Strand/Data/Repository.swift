@@ -296,7 +296,7 @@ final class Repository: ObservableObject {
     /// disagree, and a future namespace added to the read alone would reintroduce exactly this bug.
     nonisolated static func workoutNamespaces(rawIds: [String]) -> [String] {
         deletableWorkoutNamespaces(rawIds: rawIds)
-            + [WorkoutSource.appleHealthSource, "lifting", "activity-file"]
+            + [WorkoutSource.appleHealthSource, Self.googleHealthSource, "lifting", "activity-file"]
     }
 
     /// The subset of [workoutNamespaces] a DELETE may touch: the strap namespaces only.
@@ -475,7 +475,7 @@ final class Repository: ObservableObject {
     /// night both survive) and collapsing near-identical nights recorded under different union ids.
     /// The downstream `mergeSleep`/`userEditedDays` do the per-day collapse, exactly as before.
     private func unionSleepSessions(store: WhoopStore, from: Int, to: Int, limit: Int = 4000) async -> [CachedSleepSession] {
-        Self.dedupBlocks(await unionRawSleepBlocks(store: store, ids: rawPhysiologyReadIds(store: store), from: from, to: to, limit: limit))
+        Self.dedupBlocks(await unionRawSleepBlocks(store: store, ids: rawPhysiologyReadIds(store: store) + [Self.googleHealthSource], from: from, to: to, limit: limit))
     }
 
     /// Computed ("-noop") daily-metric rows across the computed union, DEDUPED per day (active strap's
@@ -548,7 +548,7 @@ final class Repository: ObservableObject {
     /// so a re-added strap's live raw AND the canonical history both count toward "the most recent data day".
     private func unionLatestHRSampleTs(store: WhoopStore) async -> Int? {
         var latest: Int?
-        for id in importedReadIds {
+        for id in importedReadIds + [Self.googleHealthSource] {
             if let ts = (try? await store.latestHRSampleTs(deviceId: id)) ?? nil {
                 latest = max(latest ?? ts, ts)
             }
@@ -716,14 +716,15 @@ final class Repository: ObservableObject {
     static let whoopSource = "my-whoop"
     static let appleHealthSource = "apple-health"
     static let healthConnectSource = "health-connect"
+    static let googleHealthSource = "google-health-api"
     static let activityFileSource = "activity-file"
 
     /// Imported wearable-export sources whose DAILY aggregates (HRV / resting HR / sleep) can be scored
     /// for a NOOP Charge/Rest on an import-only day, exactly like a live day (#823). These carry no raw HR
     /// stream, so the source-only fold in IntelligenceEngine scores them from the daily aggregate vs the
-    /// person's own baseline. Matches `WearableBrand.sourceId` plus Health Connect (Android imports HC's
-    /// daily metrics under the strap source, but a sideloaded/standalone HC source id is covered too).
-    static let wearableImportSources = ["oura-import", "fitbit-import", "garmin-import", "oura-api", healthConnectSource]
+    /// person's own baseline. Matches `WearableBrand.sourceId` plus Health Connect and Google Health API
+    /// (Fitbit Air / Pixel Watch synced via `health.googleapis.com/v4`).
+    static let wearableImportSources = ["oura-import", "fitbit-import", "garmin-import", "oura-api", googleHealthSource, healthConnectSource]
 
     /// `yyyy-MM-dd` in the device's local zone, matching how `DailyMetric.day` is stored.
     // `nonisolated` so pure callers off the main actor (e.g. the extracted `SleepModel.build`) can key a
@@ -956,6 +957,7 @@ final class Repository: ObservableObject {
         // a single id on a single-device install (byte-identical to before).
         let imported = await unionDailyMetrics(store: store, from: fromDay, to: toDay)
         let computed = await unionComputedDailyMetrics(store: store, from: fromDay, to: toDay)
+        let googleHealth = (try? await store.dailyMetrics(deviceId: Self.googleHealthSource, from: fromDay, to: toDay)) ?? []
         let apple = (try? await store.dailyMetrics(deviceId: Self.appleHealthSource, from: fromDay, to: toDay)) ?? []
         let activityFile = (try? await store.dailyMetrics(deviceId: Self.activityFileSource, from: fromDay, to: toDay)) ?? []
         let impSleep = await unionSleepSessions(store: store, from: lo, to: hi)
@@ -992,7 +994,10 @@ final class Repository: ObservableObject {
             return MergedCaches(
                 importedSleep: fig,
                 days: Self.mergeActivityFileSteps(
-                    into: Self.mergeDaily(imported: imported, computed: computed, userEditedDays: editedDays),
+                    into: Self.mergeGoogleHealthFallback(
+                        into: Self.mergeDaily(imported: imported, computed: computed, userEditedDays: editedDays),
+                        googleHealth
+                    ),
                     activityFile
                 ),
                 // From the two buckets BEFORE `mergeDaily` blends them: the rule needs to know which nights
@@ -1084,6 +1089,20 @@ final class Repository: ObservableObject {
                     : merged
             } else {
                 byDay[d.day] = d
+            }
+        }
+        return byDay.values.sorted { $0.day < $1.day }
+    }
+
+    nonisolated static func mergeGoogleHealthFallback(into base: [DailyMetric],
+                                                      _ googleHealth: [DailyMetric]) -> [DailyMetric] {
+        guard !googleHealth.isEmpty else { return base }
+        var byDay = Dictionary(base.map { ($0.day, $0) }, uniquingKeysWith: { _, last in last })
+        for row in googleHealth {
+            if let existing = byDay[row.day] {
+                byDay[row.day] = existing.fillingNilFields(from: row)
+            } else {
+                byDay[row.day] = row
             }
         }
         return byDay.values.sorted { $0.day < $1.day }
@@ -1236,13 +1255,9 @@ final class Repository: ObservableObject {
 
     func hrSamples(from: Int, to: Int, limit: Int = 8000) async -> [HRSample] {
         guard let store = await ensureStore() else { return [] }
-        // UNION the active strap + canonical so the HR trend renders whether the landed day's raw sits under
-        // the re-added strap (live) or the canonical history. Deduped by ts (active strap wins) so an overlap
-        // never double-counts; sorted ascending. Single-device install reads one id (byte-identical).
-        let ids = rawPhysiologyReadIds(store: store)
-        guard ids.count != 1 else {
-            return (try? await store.hrSamples(deviceId: deviceId, from: from, to: to, limit: limit)) ?? []
-        }
+        // UNION the active strap + canonical + Google Health fallback so the HR trend renders whether
+        // the day's raw sits under a WHOOP strap or Fitbit Air synced via Google Health API v4.
+        let ids = rawPhysiologyReadIds(store: store) + [Self.googleHealthSource]
         var byTs: [Int: HRSample] = [:]
         for id in ids {
             for s in (try? await store.hrSamples(deviceId: id, from: from, to: to, limit: limit)) ?? [] where byTs[s.ts] == nil {
@@ -1302,10 +1317,7 @@ final class Repository: ObservableObject {
 
     func hrBuckets(from: Int, to: Int, bucketSeconds: Int = 300) async -> [HRBucket] {
         guard let store = await ensureStore() else { return [] }
-        // UNION all registered WHOOP straps + canonical for the trend chart. Per bucket-start the active strap wins; a
-        // raw HR window almost never overlaps between the two namespaces (different time periods), so the
-        // per-bucket mean stays faithful. Single-device install reads one id (byte-identical).
-        return await hrBuckets(deviceIds: rawPhysiologyReadIds(store: store), from: from, to: to,
+        return await hrBuckets(deviceIds: rawPhysiologyReadIds(store: store) + [Self.googleHealthSource], from: from, to: to,
                                bucketSeconds: bucketSeconds)
     }
 
@@ -2378,6 +2390,7 @@ final class Repository: ObservableObject {
                 MetricSourceCandidate(source: whoopSource, key: key),
                 MetricSourceCandidate(source: computedSource, key: key),
                 MetricSourceCandidate(source: whoopSource + "-noop", key: key),
+                MetricSourceCandidate(source: googleHealthSource, key: key),
             ]
             if let appleKey = appleCompatibleKey(forWhoopKey: key) {
                 candidates.append(MetricSourceCandidate(source: appleHealthSource, key: appleKey))

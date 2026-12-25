@@ -1,0 +1,139 @@
+name: Build Meridian iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Meridian iOS version label (e.g. 1.0.0)"
+        required: false
+        default: "1.0.0"
+      bundle_id_prefix:
+        description: "Optional reverse-DNS bundle ID prefix (e.g. com.yourname). Leave default for com.meridian."
+        required: false
+        default: "com.meridian"
+      publish_release:
+        description: "Also publish the unsigned IPA as a GitHub Release"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "StrandiOS/**"
+      - "StrandiOSShared/**"
+      - "StrandiOSWidgets/**"
+      - "Strand/**"
+      - "Packages/**"
+      - "Config/**"
+      - "project.yml"
+      - ".github/workflows/meridian-ios-ipa.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: meridian-ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-unsigned-ipa:
+    # Requires iOS 26 SDK (Xcode 26 on macos-26) matching NOOPiOS's deployment setup.
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure bundle ID and optional Google Health OAuth Client ID
+        env:
+          BUNDLE_PREFIX: ${{ inputs.bundle_id_prefix || 'com.meridian' }}
+          GH_CLIENT_ID: ${{ secrets.GOOGLE_HEALTH_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          cat > Config/BundleIdSecrets.xcconfig <<EOF
+          BUNDLE_ID_PREFIX = ${BUNDLE_PREFIX}
+          EOF
+
+          if [ -n "${GH_CLIENT_ID:-}" ]; then
+            PREFIX="${GH_CLIENT_ID%.apps.googleusercontent.com}"
+            SCHEME="com.googleusercontent.apps.${PREFIX}"
+            cat > Config/GoogleHealthSecrets.xcconfig <<EOF
+          GOOGLE_HEALTH_CLIENT_ID = ${GH_CLIENT_ID}
+          GOOGLE_HEALTH_URL_SCHEME = ${SCHEME}
+          EOF
+            echo "Configured build-time Google Health Client ID and URL scheme."
+          else
+            echo "No GOOGLE_HEALTH_CLIENT_ID secret set; you can paste your iOS OAuth Client ID directly inside the app."
+          fi
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build Meridian for iOS device (unsigned, Release)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -scheme MeridianiOS \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package sideloadable unsigned IPA
+        env:
+          VER: ${{ inputs.version || '1.0.0' }}
+        run: |
+          set -euo pipefail
+          APP=$(find build/dd/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP" || { echo "Built .app not found"; exit 1; }
+          echo "Found app bundle: $APP"
+
+          # Verify core Meridian resources landed in the bundle
+          test -f "$APP/Mind/library.txt" || { echo "ERROR: Mind/library.txt missing from app bundle"; exit 1; }
+          test -f "$APP/default.metallib" || { echo "WARNING: default.metallib not at bundle root (checking subpaths)"; find "$APP" -name '*.metallib'; }
+
+          # Strip embedded watchOS companion app for AltStore / SideStore / Sideloadly compatibility
+          rm -rf "$APP/Watch"
+          test -d "$APP/PlugIns/NOOPWidgets.appex" || { echo "ERROR: NOOPWidgets.appex missing"; exit 1; }
+
+          # Embed AltStore/SideStore discoverable capability template (App Group + HealthKit)
+          chmod +x Tools/prepare-ios-sideload-app.sh
+          Tools/prepare-ios-sideload-app.sh "$APP"
+
+          IPA_NAME="Meridian-${VER}-ios-unsigned.ipa"
+          mkdir -p dist Payload
+          rm -rf Payload/*
+          cp -R "$APP" Payload/
+          zip -qr "dist/${IPA_NAME}" Payload
+          ls -lh "dist/${IPA_NAME}"
+          echo "IPA_PATH=dist/${IPA_NAME}" >> "$GITHUB_ENV"
+          echo "IPA_NAME=${IPA_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.IPA_NAME }}
+          path: ${{ env.IPA_PATH }}
+          retention-days: 30
+
+      - name: Publish GitHub Release (optional)
+        if: ${{ inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ inputs.version || '1.0.0' }}
+        run: |
+          set -euo pipefail
+          TAG="meridian-ios-v${VER}"
+          gh release create "$TAG" "$IPA_PATH" \
+            --title "Meridian iOS ${VER} (Unsigned IPA)" \
+            --notes "Meridian 1.0 for iOS with Aura Metal shaders, 45 guided Mind sessions + 3 sleep stories, Zen Space, and Google Health API v4 (Fitbit Air) sync. Sideload with AltStore, SideStore, or Sideloadly." \
+            || gh release upload "$TAG" "$IPA_PATH" --clobber

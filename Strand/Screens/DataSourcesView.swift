@@ -10,6 +10,9 @@ struct DataSourcesView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var repo: Repository
     @EnvironmentObject var live: LiveState
+    @EnvironmentObject var intelligence: IntelligenceEngine
+    @ObservedObject private var googleHealth = GoogleHealthConnectModel.shared
+    @State private var showGoogleHealthSheet = false
     @State private var showingImporter = false
     @State private var importTarget: ImportTarget = .whoop
     // Nutrition CSV import state — local to this screen (the import is a quick, self-contained
@@ -91,18 +94,19 @@ struct DataSourcesView: View {
                        // built cards — that observation can't be removed here (see the lane-B2 note).
                        lazy: true) {
             VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
-                whoopCard.staggeredAppear(index: 0)
-                appleHealthCard.staggeredAppear(index: 1)
-                xiaomiCard.staggeredAppear(index: 2)
-                nutritionCard.staggeredAppear(index: 3)
-                liftingCard.staggeredAppear(index: 4)
-                activityFileCard.staggeredAppear(index: 5)
-                wearableCard.staggeredAppear(index: 6)
+                googleHealthCard.staggeredAppear(index: 0)
+                whoopCard.staggeredAppear(index: 1)
+                appleHealthCard.staggeredAppear(index: 2)
+                xiaomiCard.staggeredAppear(index: 3)
+                nutritionCard.staggeredAppear(index: 4)
+                liftingCard.staggeredAppear(index: 5)
+                activityFileCard.staggeredAppear(index: 6)
+                wearableCard.staggeredAppear(index: 7)
                 #if OURA_CLOUD_IMPORT
-                ouraCloudCard.staggeredAppear(index: 7)
+                ouraCloudCard.staggeredAppear(index: 8)
                 #endif
-                broadcastHrCard.staggeredAppear(index: 8)
-                liveCard.staggeredAppear(index: 9)
+                broadcastHrCard.staggeredAppear(index: 9)
+                liveCard.staggeredAppear(index: 10)
             }
         }
         .onAppear {
@@ -130,6 +134,47 @@ struct DataSourcesView: View {
             Button("Remove", role: .destructive) { deleteAppleHealthData() }
         } message: {
             Text("This permanently deletes everything imported from Apple Health: heart rate, HRV, sleep, steps, workouts and more. Your live strap data is untouched. This can't be undone.")
+        }
+        .sheet(isPresented: $showGoogleHealthSheet) {
+            NavigationStack {
+                GoogleHealthView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showGoogleHealthSheet = false }
+                        }
+                    }
+            }
+        }
+    }
+
+    private var googleHealthCard: some View {
+        card(title: "Google Health (Fitbit Air)", icon: "waveform.path.ecg",
+             tint: StrandPalette.accent,
+             status: StatePill(googleHealth.isConnected ? "Connected" : "Not connected",
+                               tone: googleHealth.isConnected ? .accent : .neutral),
+             subtitle: "Connect your Fitbit Air or Google wearable over the official Google Health API v4 (heart rate, HRV, sleep stages, SpO₂, skin temp, steps, and workouts).") {
+            HStack(spacing: NoopMetrics.space3) {
+                Button {
+                    showGoogleHealthSheet = true
+                } label: {
+                    Label(googleHealth.isConnected ? "Manage Google Health" : "Connect Fitbit Air…",
+                          systemImage: "link.circle.fill")
+                }
+                .buttonStyle(NoopButtonStyle(.primary))
+
+                if googleHealth.isConnected {
+                    Button {
+                        googleHealth.syncNow(daysBack: 14, repo: repo, intelligence: intelligence)
+                    } label: {
+                        Label(googleHealth.busy ? "Syncing…" : "Sync now", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(googleHealth.busy)
+                }
+            }
+            if let s = googleHealth.statusText {
+                Text(s).font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
+            }
         }
     }
 

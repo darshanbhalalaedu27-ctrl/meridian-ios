@@ -1,0 +1,8 @@
+// Tracked wrapper for optional build-time Google Health OAuth 2.0 iOS Client ID.
+// Leave blank for secret-free community builds — users can also paste their iOS OAuth
+// Client ID directly inside Meridian (Settings -> Google Health / Fitbit Air), stored
+// securely in the iOS Keychain, or supply GOOGLE_HEALTH_CLIENT_ID as a GitHub Actions
+// secret when building the unsigned IPA.
+GOOGLE_HEALTH_CLIENT_ID =
+GOOGLE_HEALTH_URL_SCHEME = meridian-googlehealth
+#include? "GoogleHealthSecrets.xcconfig"

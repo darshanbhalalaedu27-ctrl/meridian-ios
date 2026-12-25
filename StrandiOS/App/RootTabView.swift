@@ -22,6 +22,8 @@ struct RootTabView: View {
     /// attached and would otherwise keep posting AI notifications for a feature the wearer switched off.
     @AppStorage("noop.coachEnabled") private var coachEnabled = true
     @AppStorage("noop.bottomBarAutoHide") private var bottomBarAutoHide = false
+    /// Launch into Meridian 1.0's calm 4-room shell (Now · Night · Move · Mind) by default.
+    @AppStorage("meridian.shellEnabled") private var meridianShellEnabled = true
 
     /// The live gym session, owned at the app root — see `LiftSessionController`.
     @EnvironmentObject private var liftSession: LiftSessionController
@@ -122,6 +124,14 @@ struct RootTabView: View {
     }
 
     var body: some View {
+        if meridianShellEnabled {
+            MeridianShellView()
+        } else {
+            classicTabShell
+        }
+    }
+
+    private var classicTabShell: some View {
         // The platform tab bar is intentionally left fully native. iOS 26 supplies Liquid Glass and
         // its dynamic interaction with scrolling content automatically; older supported releases use
         // the corresponding system material and safe-area behaviour from the same TabView.
@@ -484,6 +494,7 @@ struct RootTabView: View {
                     MoreRow("Rhythm", "waveform.path", .rhythm)
                 }
                 moreSection("Data") {
+                    MoreRow("Google Health (Fitbit Air)", "waveform.path.ecg", .googleHealth)
                     MoreRow("Your Data, Fused", "square.stack.3d.up.fill", .fusedRecord)
                     MoreRow("Apple Health", "heart.fill", .appleHealth)
                     MoreRow("Mi Band", "figure.walk.motion", .miBand)
@@ -599,7 +610,7 @@ struct RootTabView: View {
 private enum MoreDestination: Hashable {
     case insightsHub, intelligence, coach, insights, explore, compare
     case live, workouts, liftLog, health, labBook, stress, breathe, intervals, rhythm
-    case fusedRecord, appleHealth, miBand, dataSources, backupSync, shortcutsExport, noopLimitations
+    case googleHealth, fusedRecord, appleHealth, miBand, dataSources, backupSync, shortcutsExport, noopLimitations
     case alarms, automations, testCentre, siriShortcuts, powerSaving, settings
 
     @ViewBuilder var destination: some View {
@@ -619,6 +630,7 @@ private enum MoreDestination: Hashable {
         case .breathe:         BreathingView()
         case .intervals:       IntervalTimerView()
         case .rhythm:          RhythmHost()
+        case .googleHealth:    GoogleHealthView()
         case .fusedRecord:     FusedRecordHost()
         case .appleHealth:     AppleHealthView()
         case .miBand:          XiaomiBandView()

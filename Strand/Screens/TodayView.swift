@@ -1002,6 +1002,7 @@ struct TodayView: View {
         switch source {
         case Repository.appleHealthSource: return "Apple Watch"
         case Repository.healthConnectSource: return "Health Connect"
+        case Repository.googleHealthSource: return "Fitbit Air"
         case "oura-import", "oura-api": return "Oura"
         case "fitbit-import": return "Fitbit"
         case "garmin-import": return "Garmin"
