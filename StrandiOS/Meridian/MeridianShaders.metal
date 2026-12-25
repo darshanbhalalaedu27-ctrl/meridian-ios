@@ -1,5 +1,4 @@
 #include <metal_stdlib>
-#include <SwiftUI/SwiftUI_Metal.h>
 using namespace metal;
 
 static float meridian_hash(float2 p) {
@@ -184,7 +183,6 @@ static float flow_height(float2 p, float t) {
     float4 t5
 ) {
     float m = max(min(size.x, size.y), 1.0f);
-    float2 uv = position / max(size, float2(1.0f));
     float2 p = (position - size * 0.5f) / m * 1.8f;
 
     // Gentle ambient silk swirl at rest
