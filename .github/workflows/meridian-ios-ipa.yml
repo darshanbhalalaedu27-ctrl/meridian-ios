@@ -73,11 +73,16 @@ jobs:
             echo "No GOOGLE_HEALTH_CLIENT_ID secret set; you can paste your iOS OAuth Client ID directly inside the app."
           fi
 
-      - name: Install XcodeGen
+      - name: Install XcodeGen (prebuilt universal binary)
         run: |
+          set -euo pipefail
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o /tmp/xcodegen.zip
+            unzip -qo /tmp/xcodegen.zip -d /tmp/xcodegen-pkg
+            chmod +x /tmp/xcodegen-pkg/xcodegen/bin/xcodegen /tmp/xcodegen-pkg/xcodegen/install.sh
+            (cd /tmp/xcodegen-pkg/xcodegen && sudo ./install.sh)
           fi
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -92,12 +97,17 @@ jobs:
             xcodebuild -downloadComponent MetalToolchain || xcodebuild -downloadComponent metalToolchain
           fi
           xcrun --sdk iphoneos metal --version
-          xcrun --sdk iphoneos metal -c StrandiOS/Meridian/MeridianShaders.metal -o /tmp/MeridianShaders.air
+          if ! xcrun --sdk iphoneos metal -c StrandiOS/Meridian/MeridianShaders.metal -o /tmp/MeridianShaders.air 2>/tmp/metal.err; then
+            cat /tmp/metal.err
+            head -n 10 /tmp/metal.err | while IFS= read -r line; do echo "::error::Metal: $line"; done
+            exit 1
+          fi
           rm -f /tmp/MeridianShaders.air
 
       - name: Build Meridian for iOS device (unsigned, Release)
         run: |
           set -euo pipefail
+          set +e
           xcodebuild \
             -scheme MeridianiOS \
             -configuration Release \
@@ -106,7 +116,15 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee /tmp/xcodebuild.log
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            grep -E "error:|fatal error:" /tmp/xcodebuild.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit "$STATUS"
+          fi
 
       - name: Package sideloadable unsigned IPA
         env:
